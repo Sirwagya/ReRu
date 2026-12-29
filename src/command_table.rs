@@ -54,6 +54,8 @@ const COMMANDS: &[&str] = &[
     "client|setinfo",
     "client|setname",
     "client|unblock",
+    "cluster|countkeysinslot",
+    "cluster|getkeysinslot",
     "cluster|keyslot",
     "cluster|setslot",
     "cluster|shards",
@@ -295,7 +297,8 @@ fn metadata(name: &str) -> Metadata {
         "bgrewriteaof" | "lastsave" | "dbsize" | "randomkey" | "multi" | "exec" | "discard"
         | "unwatch" | "save" | "time" | "reset" => 1,
         "cluster|shards" | "cluster|slots" => 2,
-        "cluster|keyslot" => 3,
+        "cluster|keyslot" | "cluster|countkeysinslot" => 3,
+        "cluster|getkeysinslot" => 4,
         "cluster|setslot" => -4,
         "asking" => 1,
         "migrate" => -6,
@@ -381,6 +384,7 @@ fn metadata(name: &str) -> Metadata {
     };
 
     let (first_key, last_key, key_step) = match name {
+        "cluster|countkeysinslot" | "cluster|getkeysinslot" => (0, 0, 0),
         "command" | "command|count" | "command|info" | "acl" | "acl|whoami" | "auth" | "asking"
         | "cluster|setslot" | "cluster" | "cluster|keyslot" | "cluster|shards"
         | "cluster|slots" | "bgrewriteaof" | "bgsave" | "client" | "client|help"

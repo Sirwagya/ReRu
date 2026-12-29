@@ -29,7 +29,7 @@ tests; it does not certify complete compatibility with Redis.
 | Server time | `TIME` | Epoch seconds and microseconds as RESP2 bulk strings |
 | Persistence | `SAVE`, `BGSAVE`, `LASTSAVE`, `DUMP`, `RESTORE`, `BGREWRITEAOF` | Initial Redis RDB interoperability; supported values, key expiry, checksums, REPLACE/ABSTTL; manual single-file AOF compaction |
 | Command introspection | [`COMMAND`](https://redis.io/docs/latest/commands/command/), `COMMAND COUNT`, `COMMAND INFO` | Lists ReRu's implemented command metadata, counts entries, or looks up names |
-| Two-node Cluster | `CLUSTER KEYSLOT`, `CLUSTER SHARDS`, `CLUSTER SLOTS`, `CLUSTER SETSLOT`, `ASKING`, `MIGRATE` | Manual slot migration and binary-safe ReRu-to-ReRu key transfer, ASK/MOVED/TRYAGAIN, persistent ownership with `--cluster-state`; no gossip or failover |
+| Two-node Cluster | `CLUSTER KEYSLOT`, `CLUSTER SHARDS`, `CLUSTER SLOTS`, `CLUSTER SETSLOT`, `CLUSTER COUNTKEYSINSLOT`, `CLUSTER GETKEYSINSLOT`, `ASKING`, `MIGRATE` | Manual slot migration and binary-safe ReRu-to-ReRu key transfer, ASK/MOVED/TRYAGAIN, persistent ownership with `--cluster-state`; no gossip or failover |
 
 `COMMAND` entries use the ten-field Redis 8 reply shape: name, arity, flags,
 first/last/step key positions, ACL categories, tips, key specifications, and
@@ -852,6 +852,19 @@ authentication to the peer, arbitrary hosts, and Redis wire-compatible
 `MIGRATE` are outside this milestone. Ownership changes must be applied on both
 nodes after transferring all keys in the slot.
 
+`CLUSTER COUNTKEYSINSLOT slot` and `CLUSTER GETKEYSINSLOT slot count` report the
+keys this node stores for a slot, so an operator can list a slot's keys in
+batches, `MIGRATE` each one, and then assign the slot. An importing node
+includes keys written to it with `ASKING`. `GETKEYSINSLOT` returns at most
+`count` binary-safe keys in an unspecified order. Both skip keys whose expiry has
+passed. Redis 8.10.2 still reports such a key until it is deleted, which happens
+when a client reads it or Redis's background expiry removes it, so the two can
+differ for that short time. Both scan the node's keyspace, so they take time
+proportional to the number of keys on the node, where Redis keeps a per-slot
+index. In cluster mode, errors and arity match Redis 8.10.2. In standalone mode
+they give the Cluster-disabled error like the other `CLUSTER` subcommands, even
+with the wrong number of arguments, where Redis reports the argument count first.
+
 This is **not full Redis Cluster**: nodes do not exchange topology, detect
 failures, elect a new primary, or perform automatic resharding. Cluster
 replicas and multiple logical databases are unsupported.
@@ -866,7 +879,9 @@ Behavior references: [cluster specification](https://redis.io/docs/latest/operat
 [CLUSTER KEYSLOT](https://redis.io/docs/latest/commands/cluster-keyslot/),
 [CLUSTER SHARDS](https://redis.io/docs/latest/commands/cluster-shards/), and
 [CLUSTER SLOTS](https://redis.io/docs/latest/commands/cluster-slots/),
-[CLUSTER SETSLOT](https://redis.io/docs/latest/commands/cluster-setslot/), and
+[CLUSTER SETSLOT](https://redis.io/docs/latest/commands/cluster-setslot/),
+[CLUSTER COUNTKEYSINSLOT](https://redis.io/docs/latest/commands/cluster-countkeysinslot/),
+[CLUSTER GETKEYSINSLOT](https://redis.io/docs/latest/commands/cluster-getkeysinslot/), and
 [MIGRATE](https://redis.io/docs/latest/commands/migrate/).
 
 ## Remaining major work
