@@ -85,6 +85,9 @@ Because ReRu is pre-1.0, minor versions may include breaking changes.
 
 ### Fixed
 
+- `XGROUP DESTROY` returns Redis's missing-key error when the stream key does
+  not exist, while still returning `0` when the stream exists but the group is
+  absent.
 - The Docker image builds again. It had failed since the benchmark suite was
   added.
 - `COMMAND INFO` reports no key positions for `SLOWLOG` and its subcommands.
