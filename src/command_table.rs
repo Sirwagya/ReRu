@@ -59,6 +59,7 @@ const COMMANDS: &[&str] = &[
     "cluster|shards",
     "cluster|slots",
     "config|get",
+    "config|help",
     "config|resetstat",
     "config|set",
     "copy",
@@ -161,6 +162,7 @@ const COMMANDS: &[&str] = &[
     "psetex",
     "publish",
     "pubsub",
+    "pubsub|help",
     "punsubscribe",
     "pexpire",
     "pexpireat",
@@ -314,7 +316,7 @@ fn metadata(name: &str) -> Metadata {
         | "rpoplpush" | "rename" | "renamenx" | "lindex" | "hexists" | "object|encoding"
         | "object|refcount" => 3,
         "httl" | "hpttl" | "hexpiretime" | "hpexpiretime" | "hpersist" | "hgetex" | "hgetdel" => -5,
-        "config|resetstat" => 2,
+        "config|help" | "pubsub|help" | "config|resetstat" => 2,
         "client|setinfo" | "hincrby" | "hincrbyfloat" | "hsetnx" | "smove" | "lset" | "lrem"
         | "zcount" | "zlexcount" | "zremrangebyrank" | "zremrangebyscore" | "zremrangebylex" => 4,
         "linsert" | "lmove" | "xgroup|createconsumer" | "xgroup|delconsumer" => 5,
@@ -394,7 +396,9 @@ fn metadata(name: &str) -> Metadata {
         | "latency|latest" | "latency|reset" | "slowlog" | "slowlog|get" | "slowlog|len"
         | "slowlog|reset" | "xgroup" | "xinfo" | "lmpop" | "blmpop" | "zmpop" | "bzmpop"
         | "sintercard" | "sunioncard" | "sdiffcard" | "zintercard" | "zdiff" | "zinter"
-        | "zunion" | "memory" | "xgroup|help" | "xinfo|help" => (0, 0, 0),
+        | "zunion" | "memory" | "config|help" | "pubsub|help" | "xgroup|help" | "xinfo|help" => {
+            (0, 0, 0)
+        }
         "copy" | "rename" | "renamenx" | "smove" | "lmove" | "lmovem" | "blmove" | "rpoplpush"
         | "brpoplpush" | "zrangestore" | "lcs" => (1, 2, 1),
         "geosearchstore" => (1, 2, 1),
@@ -591,7 +595,7 @@ pub(crate) fn violates_declared_arity(command: &[Vec<u8>]) -> bool {
         return false;
     };
     let arity = match name {
-        // PUBSUB subcommands have no metadata entry of their own.
+        // These PUBSUB subcommands have no metadata entry of their own.
         "pubsub|numpat" => 2,
         "pubsub|channels" | "pubsub|numsub" => -2,
         name => metadata(name).arity,
