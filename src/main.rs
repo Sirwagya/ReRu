@@ -19,6 +19,7 @@ mod geo;
 mod hyperloglog;
 mod keyspace;
 mod latency;
+mod lazy_free;
 mod list_ops;
 mod persistence;
 mod protocol;
@@ -115,6 +116,7 @@ struct SharedStore {
     eviction: eviction::Eviction,
     expiry: expiry::Expiry,
     latency: latency::Monitor,
+    lazy_free: lazy_free::LazyFree,
     slowlog: slowlog::SlowLog,
     command_stats: command_stats::CommandStats,
     clients: Arc<clients::Limits>,
@@ -454,8 +456,10 @@ fn run_checked(command: &[Vec<u8>], store: &Store, execute: impl FnOnce() -> Vec
         return response;
     }
 
-    let before = store.entries.lock().unwrap().clone();
-    let before_bytes = eviction::dataset_bytes(&before);
+    let before = (!lazy_free::defers(command)).then(|| store.entries.lock().unwrap().clone());
+    let before_bytes = before
+        .as_ref()
+        .map(|entries| eviction::dataset_bytes(entries));
     *store.staged_keys.lock().unwrap() = Some(HashSet::new());
     let response = execute();
     record_write(store, command, &response);
@@ -466,12 +470,14 @@ fn run_checked(command: &[Vec<u8>], store: &Store, execute: impl FnOnce() -> Vec
             !store.eviction.evict_excluding(store, Some(&command[1]))
         } else {
             after_bytes > settings.maxmemory
-                && after_bytes > before_bytes
+                && before_bytes.is_some_and(|before| after_bytes > before)
                 && (settings.policy == eviction::Policy::NoEviction || !store.eviction.evict(store))
         };
     let changed = store.staged_keys.lock().unwrap().take().unwrap();
     if overflow || failed {
-        *store.entries.lock().unwrap() = before;
+        if let Some(before) = before {
+            *store.entries.lock().unwrap() = before;
+        }
         return if overflow { eviction::oom() } else { response };
     }
     for key in changed {
@@ -1350,7 +1356,14 @@ fn execute_command(
         } else {
             let mut entries = store.entries.lock().unwrap();
             let keys: Vec<_> = entries.keys().cloned().collect();
-            entries.clear();
+            if lazy_free::is_async_flush(command) {
+                let detached = entries.detach();
+                store
+                    .lazy_free
+                    .detach(lazy_free::Detached::Dataset(detached));
+            } else {
+                entries.clear();
+            }
             drop(entries);
             for key in keys {
                 store.eviction.forget(&key);
@@ -2216,7 +2229,7 @@ fn handle_client(mut stream: TcpStream, store: Store) -> io::Result<()> {
                     watches.clear();
                     b"-EXECABORT Transaction discarded because of previous errors.\r\n".to_vec()
                 } else {
-                    let _gate = store.command_gate.lock().unwrap();
+                    let _gate = store.lazy_free.lock_gate(&store.command_gate);
                     if client.killed() {
                         break;
                     }
@@ -2372,7 +2385,7 @@ fn handle_client(mut stream: TcpStream, store: Store) -> io::Result<()> {
             let ahead = prepared
                 .as_ref()
                 .map_or(Duration::ZERO, |prepared| prepared.elapsed);
-            let _gate = store.command_gate.lock().unwrap();
+            let _gate = store.lazy_free.lock_gate(&store.command_gate);
             if client.killed() {
                 break;
             }
@@ -2614,6 +2627,7 @@ fn main() -> io::Result<()> {
         eviction: eviction::Eviction::new(maxmemory, maxmemory_policy),
         expiry: expiry::Expiry::default(),
         latency: latency::Monitor::default(),
+        lazy_free: lazy_free::LazyFree::start(),
         slowlog: slowlog::SlowLog::default(),
         command_stats: command_stats::CommandStats::default(),
         clients: Arc::new(clients::Limits::new(maxclients)),
@@ -2680,39 +2694,46 @@ fn main() -> io::Result<()> {
     Ok(())
 }
 
+/// A store without persistence, for unit tests.
+#[cfg(test)]
+fn test_store(maxmemory: usize, lazy_free: lazy_free::LazyFree) -> Store {
+    Arc::new(SharedStore {
+        started_at: Instant::now(),
+        bound_address: "127.0.0.1:0".parse().unwrap(),
+        entries: Mutex::default(),
+        changed: Condvar::new(),
+        waiters: waiters::Queues::default(),
+        command_gate: Mutex::new(()),
+        snapshot_path: None,
+        aof_path: None,
+        rdb: rdb::Persistence::new(None),
+        replicas: Mutex::default(),
+        role: replication::Role::new(None),
+        watched_keys: Mutex::default(),
+        pending_keys: Mutex::default(),
+        staged_keys: Mutex::default(),
+        eviction: eviction::Eviction::new(maxmemory, eviction::Policy::NoEviction),
+        expiry: expiry::Expiry::default(),
+        latency: latency::Monitor::default(),
+        lazy_free,
+        slowlog: slowlog::SlowLog::default(),
+        command_stats: command_stats::CommandStats::default(),
+        clients: Arc::new(clients::Limits::new(8)),
+        client_registry: clients::Registry::default(),
+        aof_rewrite: aof::Rewrite::default(),
+        auth: auth::Settings::new(None),
+        pubsub: pubsub::Hub::default(),
+        cluster: None,
+    })
+}
+
 #[cfg(test)]
 mod role_tests {
     use super::*;
-    use replication::{Role, Update, Upstream};
+    use replication::{Update, Upstream};
 
     fn store() -> Store {
-        Arc::new(SharedStore {
-            started_at: Instant::now(),
-            bound_address: "127.0.0.1:0".parse().unwrap(),
-            entries: Mutex::default(),
-            changed: Condvar::new(),
-            waiters: waiters::Queues::default(),
-            command_gate: Mutex::new(()),
-            snapshot_path: None,
-            aof_path: None,
-            rdb: rdb::Persistence::new(None),
-            replicas: Mutex::default(),
-            role: Role::new(None),
-            watched_keys: Mutex::default(),
-            pending_keys: Mutex::default(),
-            staged_keys: Mutex::default(),
-            eviction: eviction::Eviction::new(0, eviction::Policy::NoEviction),
-            expiry: expiry::Expiry::default(),
-            latency: latency::Monitor::default(),
-            slowlog: slowlog::SlowLog::default(),
-            command_stats: command_stats::CommandStats::default(),
-            clients: Arc::new(clients::Limits::new(1)),
-            client_registry: clients::Registry::default(),
-            aof_rewrite: aof::Rewrite::default(),
-            auth: auth::Settings::new(None),
-            pubsub: pubsub::Hub::default(),
-            cluster: None,
-        })
+        test_store(0, lazy_free::LazyFree::start())
     }
 
     fn follow(store: &Store, port: u16) {
