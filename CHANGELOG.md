@@ -30,6 +30,7 @@ Because ReRu is pre-1.0, minor versions may include breaking changes.
 
 ### Added
 
+- `CONFIG HELP` and `PUBSUB HELP` list supported subcommands and their syntax.
 - Added `REPLICAOF NO ONE` and `REPLICAOF host port` to promote, demote and
   retarget a running server. Demotion releases blocked writers with `READONLY`
   and closes downstream replica links.
