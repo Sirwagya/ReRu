@@ -55,7 +55,7 @@ entries, and `COMMAND COUNT` counts those entries. Redis documents
 [`XINFO HELP`](https://redis.io/docs/latest/commands/xinfo-help/) return RESP2
 arrays of simple strings with ReRu's supported stream syntax.
 
-ReRu lists **282 commands and subcommands**. Of these, **274 match (59.7%)** the
+ReRu lists **284 commands and subcommands**. Of these, **276 match (60.1%)** the
 459 entries in the pinned Redis 8.10.2 command JSON inventory. The other eight
 are vector commands absent from that inventory. This measures command names.
 Run
